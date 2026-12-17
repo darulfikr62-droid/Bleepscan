@@ -49,6 +49,37 @@ DATABASE_URL=postgres://…         # AWS RDS PostgreSQL (default is SQLite)
 
 Setting the URLs flips upstream mode to `live` automatically; the same client/indexer/correlator code paths run unchanged.
 
+## Testing transactions end-to-end (sim mode)
+
+The simulator exposes the same admission contract as the real BLEEP node
+(`crates/bleep-rpc`): `POST /rpc/tx` returns `202 {tx_id, status:"accepted_durable"}`
+on acceptance, `422 transaction validation failed`, `400 timestamp_outside_configured_replay_window`,
+or `429 mempool saturated`. `POST /faucet/{address}` credits 1000 BLEEP to a fresh
+`BLEEP1…` address (the same route exists on the real node). Pooled transactions are
+included in the next block and picked up by the indexer within seconds.
+
+```bash
+# 1. fund a test address
+curl -X POST http://127.0.0.1:8546/faucet/BLEEP1aaaa...aaaa
+
+# 2. submit a transfer (nonce must match the account's next nonce)
+curl -X POST http://127.0.0.1:8546/rpc/tx -H 'content-type: application/json' \
+  -d '{"version":2,"chain_id":"BLEEP-PreTestnet-001",
+       "sender":"BLEEP1aaaa...aaaa","receiver":"BLEEP1bbbb...bbbb",
+       "amount":25000000,"fee":1000,"timestamp":1797519168,"nonce":0,
+       "signature":"0x<64-byte hex>"}'
+# → {"tx_id":"a8df…","status":"accepted_durable"}
+
+# 3. confirm it shows up on the explorer (after ~2s)
+curl http://127.0.0.1:4010/api/transactions/<tx_id>
+curl http://127.0.0.1:4010/api/accounts/BLEEP1aaaa...aaaa
+curl "http://127.0.0.1:4010/api/search?q=<tx_id>"
+open http://127.0.0.1:3000/transactions/<tx_id>
+```
+
+For live mode the same flows hit the real node — the explorer never proxies writes;
+use the node's own session-authenticated `/rpc/tx`.
+
 ## Running the pieces individually
 
 ```bash
