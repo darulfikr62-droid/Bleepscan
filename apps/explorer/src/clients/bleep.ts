@@ -1,7 +1,9 @@
 /**
  * HTTP client for the audited `bleep-rpc` REST surface (docs/RPC_AUDIT.md).
- * Read-only by construction: this client exposes no POST/DELETE methods, so
- * BLEEPSCAN can never proxy validator admin or tx-submission routes.
+ * Read-mostly by construction: the client exposes no tx-submission, validator
+ * admin, or auth routes, so BLEEPSCAN can never proxy value-moving writes.
+ * The single exception is the node's free testnet faucet (POST /faucet), a
+ * dispensing endpoint with no funds authorization — see `faucet()`.
  */
 import { config } from '../config.js';
 
@@ -100,6 +102,12 @@ export interface IntentStatus {
   intent_id: string;
   status: ConnectLifecycle;
   detail: Record<string, unknown>;
+}
+
+/** Raw upstream result for status-passthrough calls (faucet). */
+export interface UpstreamResult {
+  status: number;
+  body: unknown;
 }
 
 export interface PendingIntent {
@@ -209,6 +217,50 @@ export class BleepClient {
 
   intentStatus(intentId: string): Promise<IntentStatus> {
     return this.get<IntentStatus>(`/rpc/connect/intent/${encodeURIComponent(intentId)}`);
+  }
+
+  /**
+   * POST /faucet/{address} — the ONE write this client allows: the node's
+   * free testnet faucet (10 BLEEP per address per cooldown window; no auth,
+   * no consensus impact). Tx submission (/rpc/tx) and admin routes remain
+   * unreachable by construction. Returns the raw status + body so callers can
+   * pass node status codes (200/400/429/503) through unchanged.
+   */
+  faucet(address: string, forwardedFor?: string): Promise<UpstreamResult> {
+    return this.call('POST', `/faucet/${encodeURIComponent(address)}`, forwardedFor);
+  }
+
+  /** GET /faucet/status — faucet treasury balance, drip amount, cooldown. */
+  faucetStatus(): Promise<UpstreamResult> {
+    return this.call('GET', '/faucet/status');
+  }
+
+  /** Status-passthrough request (never throws on 4xx/5xx — returns them). */
+  private async call(method: string, path: string, forwardedFor?: string): Promise<UpstreamResult> {
+    const url = `${this.baseUrl}${path}`;
+    try {
+      const res = await fetch(url, {
+        method,
+        signal: AbortSignal.timeout(this.timeoutMs),
+        headers: {
+          accept: 'application/json',
+          ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+        },
+      });
+      const text = await res.text();
+      let body: unknown = null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        /* non-JSON error body */
+      }
+      return { status: res.status, body };
+    } catch (err) {
+      return {
+        status: 503,
+        body: { error: `BLEEP RPC unreachable: ${err instanceof Error ? err.message : 'fetch failed'}` },
+      };
+    }
   }
 }
 

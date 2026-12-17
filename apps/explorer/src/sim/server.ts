@@ -98,11 +98,18 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
     res.status(out.http).json({ tx_id: out.tx_id, status: out.status });
   });
 
-  // Testnet faucet drip (mirrors the node's POST /faucet/{address}).
+  // Testnet faucet — mirrors the node's POST /faucet/{address} and
+  // GET /faucet/status (same shapes, cooldowns, and status codes).
+  // x-forwarded-for (set by the explorer proxy) preserves the client IP key.
   app.post('/faucet/:address', (req, res) => {
-    const out = chain.dripFaucet(req.params.address);
-    if ('error' in out) return res.status(out.http).json({ error: out.error });
-    res.json(out);
+    const xff = req.headers['x-forwarded-for'];
+    const clientIp = (typeof xff === 'string' && xff.split(',')[0].trim()) || req.ip || 'unknown';
+    const out = chain.dripFaucet(String(req.params.address ?? ''), clientIp);
+    res.status(out.http).json(out.body);
+  });
+
+  app.get('/faucet/status', (_req, res) => {
+    res.json(chain.faucetStatus());
   });
 
   // Admin/auth surfaces stay absent — the explorer must never proxy them (PRD §11).
@@ -157,7 +164,7 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
       height: chain.listBlocks(1).latest_height,
       intents: chain.allIntents().length,
       contract: chain.getContractAddress(),
-      faucetAddress: chain.faucetAddress(),
+      faucet: chain.faucetStatus(),
       bleep_chain_id: config.network.chainId,
       sepolia_chain_id: config.sepolia.chainId,
     }),

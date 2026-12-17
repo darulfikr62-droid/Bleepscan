@@ -22,6 +22,26 @@ export const openapi = {
     '/stats': {
       get: { summary: 'Network statistics', responses: { '200': { description: 'Aggregated stats + latest snapshot' } } },
     },
+    '/faucet/status': {
+      get: {
+        summary: 'Faucet treasury status (pass-through from the BLEEP node)',
+        responses: {
+          '200': { description: '{ balance_bleep, balance_micro, drip_amount_bleep, cooldown_secs, total_drips }' },
+        },
+      },
+    },
+    '/faucet/{address}': {
+      post: {
+        summary: 'Request 10 test BLEEP (pass-through to the node faucet)',
+        parameters: [{ name: 'address', in: 'path', required: true, schema: { type: 'string', pattern: '^BLEEP1[0-9a-fA-F]{40}$' } }],
+        responses: {
+          '200': { description: '{ address, amount_bleep, amount_micro, cooldown_secs, message }' },
+          '400': { description: 'Malformed address' },
+          '429': { description: 'Per-address or per-IP cooldown active (message includes wait time)' },
+          '503': { description: 'Faucet balance depleted or upstream unreachable' },
+        },
+      },
+    },
     '/blocks': {
       get: {
         summary: 'Latest blocks',

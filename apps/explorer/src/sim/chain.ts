@@ -342,20 +342,83 @@ export class SimChain {
     return batch;
   }
 
-  /** POST /faucet/{address} — testnet drip helper (mirrors the node route). */
-  dripFaucet(address: string): { address: string; balance: string; status: string } | { error: string; http: number } {
-    if (!/^BLEEP1[0-9a-fA-F]{40}$/.test(address)) {
-      return { error: 'Invalid BLEEP address (expected BLEEP1 + 40 hex chars)', http: 400 };
-    }
-    const drip = 1_000n * MICRO;
-    this.balances.set(address, (this.balances.get(address) ?? 0n) + drip);
-    if (!this.nonces.has(address)) this.nonces.set(address, 0);
-    return { address, balance: (this.balances.get(address) ?? 0n).toString(10), status: 'dripped' };
+  // ── Faucet ──────────────────────────────────────────────────────────────────
+  // Node parity with crates/bleep-rpc `faucet_drip` / `faucet_status`:
+  //   • dispenses 10 BLEEP (FAUCET_DRIP_AMOUNT = 1_000_000_000 micro)
+  //   • one drip per address AND per IP per FAUCET_COOLDOWN_SECS (default 86400)
+  //   • FaucetDripResp / FaucetStatusResp / ErrResp shapes and status codes
+  //     (200 / 400 / 429 with wait time / 503 depleted)
+  // Deviation: the IP key honors x-forwarded-for when present so the explorer
+  // proxy can preserve client identity; the real node keys only on the
+  // transport peer and deliberately ignores forwarding headers.
+  private faucetBalance = 100_000n * MICRO; // node initial treasury: 100,000 BLEEP
+  private readonly faucetDrips = new Map<string, number>(); // address -> last drip (unix s)
+  private readonly faucetIpDrips = new Map<string, number>(); // ip -> last drip (unix s)
+
+  private faucetCooldownSecs(): number {
+    const v = Number(process.env.FAUCET_COOLDOWN_SECS ?? '86400');
+    return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 86_400;
   }
 
-  /** Test/ops helper: faucet address (rich account) for manual testing. */
-  faucetAddress(): string {
-    return this.faucet;
+  /** POST /faucet/{address} — node-contract drip. */
+  dripFaucet(address: string, ip = 'unknown'): { http: number; body: Record<string, unknown> } {
+    if (!/^BLEEP1[0-9a-fA-F]{40}$/.test(address)) {
+      return { http: 400, body: { error: 'Invalid BLEEP address (expected BLEEP1 + 40 hex chars)' } };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const cooldown = this.faucetCooldownSecs();
+    for (const [k, t] of this.faucetDrips) if (now - t >= cooldown) this.faucetDrips.delete(k);
+    for (const [k, t] of this.faucetIpDrips) if (now - t >= cooldown) this.faucetIpDrips.delete(k);
+
+    const lastAddr = this.faucetDrips.get(address);
+    if (lastAddr !== undefined) {
+      const wait = cooldown - (now - lastAddr);
+      return {
+        http: 429,
+        body: {
+          error: `Address ${address} already dripped. Wait ${wait} s (${Math.floor(wait / 3600)} h ${Math.floor((wait % 3600) / 60)} m).`,
+        },
+      };
+    }
+    const lastIp = this.faucetIpDrips.get(ip);
+    if (lastIp !== undefined) {
+      const wait = cooldown - (now - lastIp);
+      return { http: 429, body: { error: `IP ${ip} already dripped. Wait ${wait} s.` } };
+    }
+    const drip = 1_000_000_000n; // 10 BLEEP
+    if (this.faucetBalance < drip) {
+      return { http: 503, body: { error: 'Faucet balance depleted.' } };
+    }
+
+    this.faucetBalance -= drip;
+    this.balances.set(address, (this.balances.get(address) ?? 0n) + drip);
+    this.faucetDrips.set(address, now);
+    this.faucetIpDrips.set(ip, now);
+    return {
+      http: 200,
+      body: {
+        address,
+        amount_bleep: 10,
+        amount_micro: Number(drip),
+        cooldown_secs: cooldown,
+        message: `10 test BLEEP sent to ${address}. Valid on bleep-testnet-1.`,
+      },
+    };
+  }
+
+  /** GET /faucet/status — node-contract treasury status. */
+  faucetStatus(): Record<string, number> {
+    const now = Math.floor(Date.now() / 1000);
+    const cooldown = this.faucetCooldownSecs();
+    let totalDrips = 0;
+    for (const [, t] of this.faucetDrips) if (now - t < cooldown) totalDrips++;
+    return {
+      balance_bleep: Number(this.faucetBalance / MICRO),
+      balance_micro: Number(this.faucetBalance),
+      drip_amount_bleep: 10,
+      cooldown_secs: cooldown,
+      total_drips: totalDrips,
+    };
   }
 
   private generateTransactions(ts: number): SimTx[] {

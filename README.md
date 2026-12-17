@@ -54,13 +54,15 @@ Setting the URLs flips upstream mode to `live` automatically; the same client/in
 The simulator exposes the same admission contract as the real BLEEP node
 (`crates/bleep-rpc`): `POST /rpc/tx` returns `202 {tx_id, status:"accepted_durable"}`
 on acceptance, `422 transaction validation failed`, `400 timestamp_outside_configured_replay_window`,
-or `429 mempool saturated`. `POST /faucet/{address}` credits 1000 BLEEP to a fresh
-`BLEEP1…` address (the same route exists on the real node). Pooled transactions are
-included in the next block and picked up by the indexer within seconds.
+or `429 mempool saturated`. The faucet mirrors the node's `POST /faucet/{address}:
+10 test BLEEP per address and per IP per 24 h (exact node response shapes and
+429 wait messages). Pooled transactions are included in the next block and
+picked up by the indexer within seconds.
 
 ```bash
-# 1. fund a test address
+# 1. fund a test address — easiest via the Faucet UI: http://localhost:3000/faucet
 curl -X POST http://127.0.0.1:8546/faucet/BLEEP1aaaa...aaaa
+# (or through the explorer: curl -X POST http://localhost:4010/api/faucet/BLEEP1aaaa...aaaa)
 
 # 2. submit a transfer (nonce must match the account's next nonce)
 curl -X POST http://127.0.0.1:8546/rpc/tx -H 'content-type: application/json' \
@@ -77,8 +79,10 @@ curl "http://127.0.0.1:4010/api/search?q=<tx_id>"
 open http://127.0.0.1:3000/transactions/<tx_id>
 ```
 
-For live mode the same flows hit the real node — the explorer never proxies writes;
-use the node's own session-authenticated `/rpc/tx`.
+For live mode the same flows hit the real node. The faucet is the explorer's
+only proxied write (free dispensing, validated pass-through — see docs/API.md);
+transaction submission is never proxied — use the node's own
+session-authenticated `/rpc/tx`.
 
 ## Running the pieces individually
 
