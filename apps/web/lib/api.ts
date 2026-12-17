@@ -99,6 +99,22 @@ export interface Stats {
   } | null;
 }
 
+export interface FaucetStatus {
+  balance_bleep: number;
+  balance_micro: number;
+  drip_amount_bleep: number;
+  cooldown_secs: number;
+  total_drips: number;
+}
+
+export interface FaucetDrip {
+  address: string;
+  amount_bleep: number;
+  amount_micro: number;
+  cooldown_secs: number;
+  message: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,

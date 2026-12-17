@@ -12,6 +12,56 @@ process.env.DATABASE_FILE = `data/test-api-${process.pid}.sqlite`;
 process.env.API_RATE_LIMIT = '1000';
 process.env.LOG_LEVEL = 'error';
 
+// Fake BLEEP node for faucet pass-through tests — must be listening before
+// config loads so BLEEP_RPC_URL resolves to it (upstream mode becomes "live",
+// exercising the exact code path used against the real node).
+import { createServer } from 'node:http';
+
+const faucetCalls: { method: string; url: string; forwardedFor?: string }[] = [];
+let faucetReply: { status: number; body: unknown } = {
+  status: 200,
+  body: {
+    address: 'BLEEP1' + 'aa'.repeat(20),
+    amount_bleep: 10,
+    amount_micro: 1_000_000_000,
+    cooldown_secs: 86_400,
+    message: 'ok',
+  },
+};
+const fakeNode = createServer((req, res) => {
+  const url = req.url ?? '';
+  if (req.method === 'POST' && url.startsWith('/faucet/')) {
+    faucetCalls.push({
+      method: 'POST',
+      url,
+      forwardedFor: typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'] : undefined,
+    });
+    res.writeHead(faucetReply.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(faucetReply.body));
+    return;
+  }
+  if (req.method === 'GET' && url === '/faucet/status') {
+    faucetCalls.push({ method: 'GET', url });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        balance_bleep: 99_990,
+        balance_micro: 9_999_000_000_000,
+        drip_amount_bleep: 10,
+        cooldown_secs: 86_400,
+        total_drips: 3,
+      }),
+    );
+    return;
+  }
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: 'not found' }));
+});
+await new Promise<void>((resolve) => fakeNode.listen(0, '127.0.0.1', () => resolve()));
+const fakeAddr = fakeNode.address();
+if (!fakeAddr || typeof fakeAddr === 'string') throw new Error('fake BLEEP node failed to bind');
+process.env.BLEEP_RPC_URL = `http://127.0.0.1:${fakeAddr.port}`;
+
 const { createDb } = await import('../src/db/index.js');
 const { createApiApp } = await import('../src/api/server.js');
 type Db = import('../src/db/index.js').Db;
@@ -72,6 +122,7 @@ before(async () => {
 
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  await new Promise<void>((resolve) => fakeNode.close(() => resolve()));
   await db.close();
   const f = process.env.DATABASE_FILE!;
   for (const suffix of ['', '-wal', '-shm']) {
@@ -263,4 +314,63 @@ test('rate limiter issues 429 with Retry-After once the bucket is empty', async 
     results.push(allowed ? 200 : res.code);
   }
   assert.deepEqual(results, [200, 200, 200, 429], 'fourth request at limit=3 must be rejected');
+});
+
+// ── Faucet pass-through (PRD §9 testnet tooling) ─────────────────────────────
+test('GET /api/faucet/status passes the node FaucetStatusResp through', async () => {
+  const res = await fetch(`${base}/api/faucet/status`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, number>;
+  assert.equal(body.drip_amount_bleep, 10);
+  assert.equal(body.total_drips, 3);
+  assert.equal(body.cooldown_secs, 86_400);
+  assert.equal(faucetCalls[faucetCalls.length - 1]?.url, '/faucet/status');
+});
+
+test('POST /api/faucet/{address} forwards to the node with client IP and passes 200 through', async () => {
+  const addr = 'BLEEP1' + 'aa'.repeat(20);
+  faucetReply = {
+    status: 200,
+    body: {
+      address: addr,
+      amount_bleep: 10,
+      amount_micro: 1_000_000_000,
+      cooldown_secs: 86_400,
+      message: `10 test BLEEP sent to ${addr}. Valid on bleep-testnet-1.`,
+    },
+  };
+  const before = faucetCalls.length;
+  const res = await fetch(`${base}/api/faucet/${addr}`, { method: 'POST' });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as Record<string, unknown>;
+  assert.equal(body.amount_bleep, 10);
+  assert.equal(body.address, addr);
+  assert.ok(faucetCalls.length > before, 'node must be called');
+  const call = faucetCalls[faucetCalls.length - 1]!;
+  assert.equal(call.method, 'POST');
+  assert.ok(call.url.endsWith(addr), `node saw path ${call.url}`);
+  assert.ok(call.forwardedFor && call.forwardedFor.length > 0, 'client IP forwarded via x-forwarded-for');
+});
+
+test('POST /api/faucet rejects malformed addresses before touching the node', async () => {
+  const before = faucetCalls.length;
+  const res = await fetch(`${base}/api/faucet/0xdeadbeef`, { method: 'POST' });
+  assert.equal(res.status, 400);
+  const body = (await res.json()) as { error: { code: string; message: string } };
+  assert.equal(body.error.code, 'bad_request');
+  assert.match(body.error.message, /BLEEP1/);
+  assert.equal(faucetCalls.length, before, 'node must not be called for invalid input');
+});
+
+test('POST /api/faucet passes node rate limits through (429 + envelope message)', async () => {
+  faucetReply = {
+    status: 429,
+    body: { error: 'Address BLEEP1cccc… already dripped. Wait 86123 s (23 h 55 m).' },
+  };
+  const res = await fetch(`${base}/api/faucet/${'BLEEP1' + 'cc'.repeat(20)}`, { method: 'POST' });
+  assert.equal(res.status, 429);
+  const body = (await res.json()) as { error: { code: string; message: string } };
+  assert.equal(body.error.code, 'faucet_rejected');
+  assert.match(body.error.message, /already dripped/);
+  assert.match(body.error.message, /Wait 86123 s/);
 });

@@ -39,6 +39,9 @@ class SqliteDb implements Db {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA synchronous = NORMAL;');
+    // Multi-process workers share one WAL file — wait instead of failing fast
+    // on transient writer contention ("database is locked").
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec(sqliteDialect.render(SCHEMA_SQL));
   }

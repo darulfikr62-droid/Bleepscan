@@ -12,6 +12,7 @@ const NAV = [
   { href: '/validators', label: 'Validators' },
   { href: '/interchain', label: 'Interchain' },
   { href: '/contracts', label: 'Contracts' },
+  { href: '/faucet', label: 'Faucet' },
 ];
 
 export function Header() {

@@ -60,6 +60,42 @@ export function createApiRouter(db: Db, feed: LiveFeed): Router {
     }),
   );
 
+  // ── Faucet ──────────────────────────────────────────────────────────────────
+  // The explorer's only write path: a thin, validated pass-through to the
+  // node's free testnet faucet (POST /faucet/{address} + GET /faucet/status).
+  // It moves no authorized funds (no auth on the node route by design) and
+  // tx-submission (/rpc/tx) is still never proxied — see docs/API.md.
+  router.get(
+    '/faucet/status',
+    h(async (_req, res) => {
+      const up = await bleepClient.faucetStatus();
+      res.status(up.status).json(up.body ?? {});
+      return;
+    }),
+  );
+
+  router.post(
+    '/faucet/:address',
+    h(async (req, res) => {
+      const address = String(req.params.address ?? '');
+      if (!/^BLEEP1[0-9a-fA-F]{40}$/.test(address)) {
+        return badRequest(res, 'Invalid BLEEP address (expected BLEEP1 + 40 hex chars)');
+      }
+      const fwd = req.headers['x-forwarded-for'];
+      const clientIp = (typeof fwd === 'string' && fwd.split(',')[0].trim()) || req.ip || 'unknown';
+      const up = await bleepClient.faucet(address, clientIp);
+      // Node errors are { error: "..." } — normalize into the explorer envelope
+      // so clients see one error shape; status codes pass through unchanged.
+      const body = up.body as Record<string, unknown> | null;
+      if (up.status >= 400 && body && typeof body.error === 'string') {
+        res.status(up.status).json({ error: { code: 'faucet_rejected', message: body.error } });
+        return;
+      }
+      res.status(up.status).json(up.body ?? {});
+      return;
+    }),
+  );
+
   // ── Stats ──────────────────────────────────────────────────────────────────
   router.get(
     '/stats',

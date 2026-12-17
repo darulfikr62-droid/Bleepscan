@@ -88,9 +88,32 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
     res.json({ intent_id: intent.intent_id, status: intent.stage, detail: intent.detail });
   });
 
-  // Intentionally absent: POST /rpc/tx, /rpc/validator/*, /rpc/auth/* — the
-  // explorer is read-only (PRD §11). Surface them as plain 404s.
-  app.post(['/rpc/tx', '/rpc/auth/login', '/rpc/validator/stake', '/rpc/validator/evidence'], (_req, res) => {
+  // ── Transaction submission (mirrors bleep-rpc POST /rpc/tx contract) ────────
+  // 202 {tx_id, status:"accepted_durable"} · 422 validation · 400 replay window.
+  // The real node additionally verifies SPHINCS+ signatures and requires an
+  // auth session; the sim validates structure/nonce/balance and admits the tx
+  // into a pool that lands in the next block.
+  app.post('/rpc/tx', express.json({ limit: '64kb' }), (req, res) => {
+    const out = chain.submitTx(req.body);
+    res.status(out.http).json({ tx_id: out.tx_id, status: out.status });
+  });
+
+  // Testnet faucet — mirrors the node's POST /faucet/{address} and
+  // GET /faucet/status (same shapes, cooldowns, and status codes).
+  // x-forwarded-for (set by the explorer proxy) preserves the client IP key.
+  app.post('/faucet/:address', (req, res) => {
+    const xff = req.headers['x-forwarded-for'];
+    const clientIp = (typeof xff === 'string' && xff.split(',')[0].trim()) || req.ip || 'unknown';
+    const out = chain.dripFaucet(String(req.params.address ?? ''), clientIp);
+    res.status(out.http).json(out.body);
+  });
+
+  app.get('/faucet/status', (_req, res) => {
+    res.json(chain.faucetStatus());
+  });
+
+  // Admin/auth surfaces stay absent — the explorer must never proxy them (PRD §11).
+  app.post(['/rpc/auth/login', '/rpc/validator/stake', '/rpc/validator/evidence'], (_req, res) => {
     res.status(404).json({ error: 'Not part of the read-only explorer surface' });
   });
 
@@ -141,6 +164,7 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
       height: chain.listBlocks(1).latest_height,
       intents: chain.allIntents().length,
       contract: chain.getContractAddress(),
+      faucet: chain.faucetStatus(),
       bleep_chain_id: config.network.chainId,
       sepolia_chain_id: config.sepolia.chainId,
     }),
