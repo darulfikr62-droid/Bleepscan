@@ -1,0 +1,91 @@
+# BLEEPSCAN reference topology (local / single-host).
+# On AWS each service maps to its own instance/task — see docs/DEPLOYMENT_AWS.md.
+services:
+  simulator:
+    image: node:22-slim
+    working_dir: /app
+    command: npx tsx apps/explorer/src/bin/sim.ts
+    environment:
+      SIM_PORT: "8546"
+    ports:
+      - "8546:8546"
+    restart: unless-stopped
+
+  bleep-indexer:
+    image: node:22-slim
+    working_dir: /app
+    command: npx tsx apps/explorer/src/bin/bleep-indexer.ts
+    environment:
+      BLEEP_RPC_URL: http://simulator:8546
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_FILE: /data/bleepscan.sqlite
+    volumes:
+      - explorer-data:/data
+    depends_on:
+      - simulator
+    restart: unless-stopped
+
+  sepolia-indexer:
+    image: node:22-slim
+    working_dir: /app
+    command: npx tsx apps/explorer/src/bin/sepolia-indexer.ts
+    environment:
+      # empty → fixture feed replayed from the simulator's eth surface
+      SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-}
+      BLEEP_CONNECT_CONTRACT: ${BLEEP_CONNECT_CONTRACT:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_FILE: /data/bleepscan.sqlite
+    volumes:
+      - explorer-data:/data
+    depends_on:
+      - simulator
+    restart: unless-stopped
+
+  correlator:
+    image: node:22-slim
+    working_dir: /app
+    command: npx tsx apps/explorer/src/bin/correlator.ts
+    environment:
+      BLEEP_RPC_URL: http://simulator:8546
+      SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_FILE: /data/bleepscan.sqlite
+    volumes:
+      - explorer-data:/data
+    depends_on:
+      - simulator
+    restart: unless-stopped
+
+  api:
+    image: node:22-slim
+    working_dir: /app
+    command: npx tsx apps/explorer/src/bin/api.ts
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "4010"
+      BLEEP_RPC_URL: http://simulator:8546
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_FILE: /data/bleepscan.sqlite
+    volumes:
+      - explorer-data:/data
+    ports:
+      - "4010:4010"
+    depends_on:
+      - bleep-indexer
+    restart: unless-stopped
+
+  web:
+    image: node:22-slim
+    working_dir: /app/apps/web
+    command: sh -c "npm ci --omit=dev && npm run start"
+    environment:
+      API_ORIGIN: http://api:4010
+      WEB_PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  explorer-data:
