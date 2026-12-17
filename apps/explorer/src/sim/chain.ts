@@ -34,6 +34,24 @@ export function makeBleepAddress(): string {
   return 'BLEEP1' + randHex(20);
 }
 
+/** Accept signature as byte array, hex (0x-optional) or base64 — like TxReq. */
+function normalizeSignature(sig: unknown): string | null {
+  if (Array.isArray(sig) && sig.every((n) => typeof n === 'number' && n >= 0 && n <= 255)) {
+    return sig.length ? '0x' + Buffer.from(sig as number[]).toString('hex') : null;
+  }
+  if (typeof sig === 'string' && sig.length > 0) {
+    const bare = sig.startsWith('0x') ? sig.slice(2) : sig;
+    if (/^[0-9a-fA-F]+$/.test(bare) && bare.length % 2 === 0) return '0x' + bare.toLowerCase();
+    try {
+      const b64 = Buffer.from(sig, 'base64');
+      return b64.length ? '0x' + b64.toString('hex') : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export interface SimTx {
   hash: string;
   version: number;
@@ -139,6 +157,10 @@ export class SimChain {
   private intents = new Map<string, SimIntent>();
   private nextIntentAtTick = randInt(8, 15);
 
+  /** Mempool for transactions submitted via POST /rpc/tx (mirrors the node pool). */
+  private submitted: SimTx[] = [];
+  private static readonly MEMPOOL_MAX = 1000;
+
   // Sepolia side
   private sepoliaBlocks: SepoliaBlock[] = [];
   private sepoliaLogs: SepoliaLog[] = [];
@@ -195,7 +217,7 @@ export class SimChain {
   tick(): void {
     this.tickCount++;
     const ts = Math.max((this.blocks[this.blocks.length - 1]?.timestamp ?? 0) + 0, Math.floor(Date.now() / 1000));
-    const txs = this.generateTransactions(ts);
+    const txs = [...this.drainSubmitted(ts), ...this.generateTransactions(ts)];
     const height = this.blocks[this.blocks.length - 1].height + 1;
     const merkle = sha256Hex(txs.map((t) => t.hash).join('|') || 'empty');
     const prev = this.blocks[this.blocks.length - 1];
@@ -219,6 +241,121 @@ export class SimChain {
 
     this.advanceIntents(ts);
     this.advanceSepolia();
+  }
+
+  // ── transaction admission (POST /rpc/tx — mirrors bleep-rpc TxResp) ─────────
+
+  /**
+   * Admit a client-submitted transaction into the pool. Validation mirrors the
+   * real node's admission rules (chain id, addresses, replay window, nonce,
+   * balance). Signature *cryptographic* verification happens on the real node
+   * (SPHINCS+); the sim checks presence/shape only and exercises the same
+   * request/response contract: 202 {tx_id, status:"accepted_durable"}.
+   */
+  submitTx(req: unknown): { tx_id: string; status: string; http: number } {
+    const fail = (status: string, http: number, tx_id = '') => ({ tx_id, status, http });
+    if (!req || typeof req !== 'object') return fail('transaction validation failed', 422);
+
+    const r = req as Record<string, unknown>;
+    const chainId = String(r.chain_id ?? '');
+    const sender = String(r.sender ?? '');
+    const receiver = String(r.receiver ?? '');
+    const version = Number(r.version ?? 2);
+
+    const addrOk = (a: string) => /^BLEEP1[0-9a-fA-F]{40}$/.test(a);
+    let amount: bigint;
+    let fee: bigint;
+    let nonce: number;
+    let timestamp: number;
+    try {
+      amount = BigInt(String(r.amount));
+      fee = r.fee !== undefined && r.fee !== '' ? BigInt(String(r.fee)) : 1000n;
+      nonce = Number(r.nonce);
+      timestamp = Number(r.timestamp);
+    } catch {
+      return fail('transaction validation failed', 422);
+    }
+
+    const signature = normalizeSignature(r.signature);
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(nonce) || nonce < 0 || !Number.isInteger(nonce)) {
+      return fail('transaction validation failed', 422);
+    }
+    if (!Number.isFinite(timestamp) || Math.abs(timestamp - now) > 300) {
+      return fail('timestamp_outside_configured_replay_window', 400);
+    }
+    if (
+      chainId !== config.network.chainId ||
+      !addrOk(sender) ||
+      !addrOk(receiver) ||
+      amount <= 0n ||
+      fee < 0n ||
+      !signature
+    ) {
+      return fail('transaction validation failed', 422);
+    }
+    if (this.submitted.length >= SimChain.MEMPOOL_MAX) {
+      return fail('mempool saturated', 429);
+    }
+
+    // Replay protection: nonce must equal committed nonce + already-pooled count.
+    const pooledFromSender = this.submitted.filter((t) => t.sender === sender).length;
+    const expectedNonce = (this.nonces.get(sender) ?? 0) + pooledFromSender;
+    if (nonce !== expectedNonce) return fail('transaction validation failed', 422);
+
+    // Spendable = committed balance − effects of already-pooled txs.
+    let available = this.balances.get(sender) ?? 0n;
+    for (const t of this.submitted) {
+      if (t.sender === sender) available -= BigInt(t.amount) + BigInt(t.fee);
+      if (t.receiver === sender) available += BigInt(t.amount);
+    }
+    if (available < amount + fee) return fail('transaction validation failed', 422);
+
+    const tx: SimTx = {
+      hash: sha256Hex(`tx|${version}|${chainId}|${sender}|${receiver}|${amount}|${nonce}|${timestamp}|${randHex(8)}`),
+      version,
+      chain_id: chainId,
+      sender,
+      receiver,
+      amount: amount.toString(10),
+      fee: Number(fee),
+      timestamp,
+      nonce,
+      signature,
+    };
+    this.submitted.push(tx);
+    return { tx_id: tx.hash, status: 'accepted_durable', http: 202 };
+  }
+
+  /** Include pooled transactions in the block, applying state changes. */
+  private drainSubmitted(ts: number): SimTx[] {
+    if (this.submitted.length === 0) return [];
+    const batch = this.submitted.splice(0, 8);
+    for (const tx of batch) {
+      const amount = BigInt(tx.amount);
+      const fee = BigInt(tx.fee);
+      this.balances.set(tx.sender, (this.balances.get(tx.sender) ?? 0n) - amount - fee);
+      this.balances.set(tx.receiver, (this.balances.get(tx.receiver) ?? 0n) + amount);
+      this.nonces.set(tx.sender, tx.nonce + 1);
+      tx.timestamp = ts;
+    }
+    return batch;
+  }
+
+  /** POST /faucet/{address} — testnet drip helper (mirrors the node route). */
+  dripFaucet(address: string): { address: string; balance: string; status: string } | { error: string; http: number } {
+    if (!/^BLEEP1[0-9a-fA-F]{40}$/.test(address)) {
+      return { error: 'Invalid BLEEP address (expected BLEEP1 + 40 hex chars)', http: 400 };
+    }
+    const drip = 1_000n * MICRO;
+    this.balances.set(address, (this.balances.get(address) ?? 0n) + drip);
+    if (!this.nonces.has(address)) this.nonces.set(address, 0);
+    return { address, balance: (this.balances.get(address) ?? 0n).toString(10), status: 'dripped' };
+  }
+
+  /** Test/ops helper: faucet address (rich account) for manual testing. */
+  faucetAddress(): string {
+    return this.faucet;
   }
 
   private generateTransactions(ts: number): SimTx[] {

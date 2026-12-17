@@ -88,9 +88,25 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
     res.json({ intent_id: intent.intent_id, status: intent.stage, detail: intent.detail });
   });
 
-  // Intentionally absent: POST /rpc/tx, /rpc/validator/*, /rpc/auth/* — the
-  // explorer is read-only (PRD §11). Surface them as plain 404s.
-  app.post(['/rpc/tx', '/rpc/auth/login', '/rpc/validator/stake', '/rpc/validator/evidence'], (_req, res) => {
+  // ── Transaction submission (mirrors bleep-rpc POST /rpc/tx contract) ────────
+  // 202 {tx_id, status:"accepted_durable"} · 422 validation · 400 replay window.
+  // The real node additionally verifies SPHINCS+ signatures and requires an
+  // auth session; the sim validates structure/nonce/balance and admits the tx
+  // into a pool that lands in the next block.
+  app.post('/rpc/tx', express.json({ limit: '64kb' }), (req, res) => {
+    const out = chain.submitTx(req.body);
+    res.status(out.http).json({ tx_id: out.tx_id, status: out.status });
+  });
+
+  // Testnet faucet drip (mirrors the node's POST /faucet/{address}).
+  app.post('/faucet/:address', (req, res) => {
+    const out = chain.dripFaucet(req.params.address);
+    if ('error' in out) return res.status(out.http).json({ error: out.error });
+    res.json(out);
+  });
+
+  // Admin/auth surfaces stay absent — the explorer must never proxy them (PRD §11).
+  app.post(['/rpc/auth/login', '/rpc/validator/stake', '/rpc/validator/evidence'], (_req, res) => {
     res.status(404).json({ error: 'Not part of the read-only explorer surface' });
   });
 
@@ -141,6 +157,7 @@ export function createSimApp(chain: SimChain = new SimChain()): express.Express 
       height: chain.listBlocks(1).latest_height,
       intents: chain.allIntents().length,
       contract: chain.getContractAddress(),
+      faucetAddress: chain.faucetAddress(),
       bleep_chain_id: config.network.chainId,
       sepolia_chain_id: config.sepolia.chainId,
     }),
