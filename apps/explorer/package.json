@@ -1,0 +1,28 @@
+{
+  "name": "bleepscan-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BLEEPScan backend: indexer workers, explorer API, correlation engine, local simulator.",
+  "scripts": {
+    "sim": "tsx src/bin/sim.ts",
+    "indexer": "tsx src/bin/bleep-indexer.ts",
+    "sepolia-indexer": "tsx src/bin/sepolia-indexer.ts",
+    "api": "tsx src/bin/api.ts",
+    "dev": "tsx src/bin/dev.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.7.1",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
