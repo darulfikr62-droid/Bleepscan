@@ -81,8 +81,10 @@ open http://127.0.0.1:3000/transactions/<tx_id>
 
 For live mode the same flows hit the real node. The faucet is the explorer's
 only proxied write (free dispensing, validated pass-through — see docs/API.md);
-transaction submission is never proxied — use the node's own
-session-authenticated `/rpc/tx`.
+transaction submission is never proxied — use the node's own `/rpc/tx`, which
+requires a bearer session with the `SubmitTransaction` permission and accepts
+`signature` as a JSON byte array or base64 (hex is a simulator convenience and
+is rejected by the real node's decoder).
 
 ## Running the pieces individually
 

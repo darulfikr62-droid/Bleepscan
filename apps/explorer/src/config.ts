@@ -109,7 +109,9 @@ export const config = {
   },
   indexer: {
     pollMs: int('INDEXER_POLL_MS', 1000),
-    batchBlocks: int('INDEXER_BATCH_BLOCKS', 100),
+    // The node clamps `limit` to 100 on GET /rpc/explorer/blocks — a larger
+    // window would silently drop its oldest half and record false history gaps.
+    batchBlocks: Math.min(int('INDEXER_BATCH_BLOCKS', 100), 100),
     fetchReceipts: bool('INDEXER_FETCH_RECEIPTS', true),
     reconcileEveryTicks: int('INDEXER_RECONCILE_EVERY', 30),
     sepoliaPollMs: int('SEPOLIA_POLL_MS', 2000),

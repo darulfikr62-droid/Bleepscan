@@ -214,12 +214,16 @@ export class Correlator {
       detail = st.detail ?? {};
     } catch (err) {
       const status = err && typeof err === 'object' && 'status' in err ? (err as { status: number }).status : 0;
-      if (status === 404) {
-        // Source intent unknown to the node — keep last observation; if we also
-        // have no destination evidence and the record is old, surface failure.
+      if (status === 404 || status === 400) {
+        // 404 = intent unknown to the node; 400 = malformed intent id (the node
+        // parses ids strictly since bleep-rpc 279577b). Both are permanent —
+        // keep last observation; with no destination evidence and an old record,
+        // surface failure instead of retrying forever.
         if (!row.dest_status && row.created_at && Date.now() - row.created_at > 15 * 60_000) {
           sourceStatus = 'Failed';
-          detail = { reason: 'source intent not found on node' };
+          detail = {
+            reason: status === 400 ? 'source intent id invalid on node' : 'source intent not found on node',
+          };
         }
       } else {
         throw err; // transient upstream error → supervised backoff

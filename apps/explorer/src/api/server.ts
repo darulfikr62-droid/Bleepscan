@@ -7,6 +7,7 @@ import { rateLimit } from './ratelimit.js';
 import { LiveFeed } from './sse.js';
 import { createApiRouter } from './routes.js';
 import { openapi } from './openapi.js';
+import { BleepRpcError } from '../clients/bleep.js';
 
 const log = logger('api');
 
@@ -57,6 +58,15 @@ Rate limit: <code>429</code> with <code>Retry-After</code> · Live: <code>GET /a
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const msg = err instanceof Error ? err.message : String(err);
+    // Upstream BLEEP node answered with an error — surface its status and
+    // message instead of masking it as our own 500 (live-mode accuracy).
+    if (err instanceof BleepRpcError) {
+      log.error('upstream', { err: msg, status: err.status, url: err.url });
+      res
+        .status(err.status >= 400 && err.status < 600 ? err.status : 502)
+        .json({ error: { code: 'upstream_error', message: err.message } });
+      return;
+    }
     log.error('unhandled', { err: msg });
     res.status(500).json({ error: { code: 'internal', message: 'Internal server error' } });
   });
