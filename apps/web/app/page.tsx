@@ -2,12 +2,11 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Panel, Stat, Loading, ErrorBox, HashLink, StatusBadge, Pager } from '@/components/ui';
+import { Panel, Stat, Loading, ErrorBox, HashLink, StatusBadge } from '@/components/ui';
 import { LivePill } from '@/components/shell';
 import {
   api,
   fmtNum,
-  fmtNum as _fn,
   timeAgo,
   toBleep,
   type BlockRow,
@@ -71,11 +70,10 @@ export default function DashboardPage() {
     <>
       <div className="page-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap' }}>
         <div>
-          <div className="eyebrow">{network.name}</div>
-          <h1>Network dashboard</h1>
+          <div className="eyebrow"><span className="eyebrow-dot" /> {network.name} / OVERVIEW</div>
+          <h1>Network overview<span className="heading-period">.</span></h1>
           <p>
-            Chain <span className="mono">{network.chain_id}</span> · independent read-only observer — indexed data is
-            traceable to actual network records.
+            A clear view of the BLEEP network, from the latest blocks to cross-chain activity.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -89,6 +87,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <div className="section-heading"><div><span className="section-kicker">THE BIG PICTURE</span><h2>Network at a glance</h2></div><span className="section-note">Updated automatically</span></div>
       <div className="grid cols-4" style={{ marginBottom: '0.9rem' }}>
         <Stat label="Latest block" value={`#${fmtNum(stats.latest_height)}`} note={stats.avg_block_time_ms ? `~${(stats.avg_block_time_ms / 1000).toFixed(1)}s block time` : 'indexed tip'} accent />
         <Stat label="Total transactions" value={fmtNum(stats.total_transactions)} note={`${fmtNum(stats.transactions_last_hour)} in the last hour`} />
@@ -100,6 +99,7 @@ export default function DashboardPage() {
         />
       </div>
 
+      <div className="section-heading activity-heading"><div><span className="section-kicker">ON-CHAIN ACTIVITY</span><h2>Latest on BLEEP</h2></div><span className="section-note">The latest indexed activity</span></div>
       <div className="grid cols-2">
         <Panel title="Latest blocks" hint={<Link href="/blocks">view all →</Link>} flush>
           <div className="table-wrap">

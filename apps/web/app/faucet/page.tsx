@@ -71,7 +71,7 @@ export default function FaucetPage() {
         <Stat label="Drips served" value={fmtNum(status.total_drips)} note="active window" />
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: '0.9rem' }}>
+      <div className="grid faucet-grid">
         <Panel
           title="Request test BLEEP"
           hint={mode ? (mode === 'live' ? 'live BLEEP node' : 'local simulator') : undefined}
