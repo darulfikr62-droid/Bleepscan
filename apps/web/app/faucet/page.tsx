@@ -3,23 +3,9 @@
 import Link from 'next/link';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Panel, Loading, ErrorBox, Stat } from '@/components/ui';
-import { api, ApiError, fmtNum, type FaucetDrip, type FaucetStatus, type NetworkInfo } from '@/lib/api';
+import { api, ApiError, fmtCooldown, fmtNum, type FaucetDrip, type FaucetStatus, type NetworkInfo } from '@/lib/api';
 
 const ADDR_RE = /^BLEEP1[0-9a-fA-F]{40}$/;
-
-function randomAddress(): string {
-  const bytes = new Uint8Array(20);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `BLEEP1${hex}`;
-}
-
-function fmtCooldown(secs: number): string {
-  if (secs <= 0) return 'none';
-  if (secs % 86400 === 0) return `${secs / 86400} h`;
-  if (secs >= 3600) return `${Math.round((secs / 3600) * 10) / 10} h`;
-  return `${Math.round(secs / 60)} min`;
-}
 
 export default function FaucetPage() {
   const [status, setStatus] = useState<FaucetStatus | null>(null);
@@ -104,12 +90,10 @@ export default function FaucetPage() {
                   autoComplete="off"
                   style={{ flex: 1, minWidth: 0 }}
                 />
-                <button type="button" className="btn" onClick={() => setAddress(randomAddress())}>
-                  Generate
-                </button>
               </div>
             </label>
 
+            <div className="notice">Use an address from a wallet you control. BLEEPSCAN does not create wallets or hold keys.</div>
             {trimmed && !valid && (
               <div className="err">Not a valid BLEEP address — expected BLEEP1 followed by exactly 40 hex characters.</div>
             )}

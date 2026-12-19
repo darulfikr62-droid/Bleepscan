@@ -16,15 +16,18 @@ interface SearchResult {
 function SearchInner() {
   const params = useSearchParams();
   const q = params.get('q') ?? '';
-  const [result, setResult] = useState<SearchResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [response, setResponse] = useState<{ query: string; result?: SearchResult; error?: string } | null>(null);
+  const current = response?.query === q ? response : null;
+  const result = current?.result;
+  const error = current?.error;
 
   useEffect(() => {
+    setResponse(null);
     if (!q) return;
     let alive = true;
     api<SearchResult>(`/search?q=${encodeURIComponent(q)}`)
-      .then((res) => alive && setResult(res))
-      .catch((err) => alive && setError(err instanceof Error ? err.message : String(err)));
+      .then((res) => alive && setResponse({ query: q, result: res }))
+      .catch((err) => alive && setResponse({ query: q, error: err instanceof Error ? err.message : String(err) }));
     return () => {
       alive = false;
     };
@@ -39,7 +42,8 @@ function SearchInner() {
       </div>
 
       {error && <ErrorBox message={error} />}
-      {!result && !error && <Loading label="Searching…" />}
+      {!q && <Panel title="Search the explorer">Enter a hash, height, address, or intent ID in the search box above.</Panel>}
+      {q && !result && !error && <Loading label="Searching…" />}
 
       {result && (
         <Panel title={result.found ? `Found: ${result.type}` : 'Not found'}>

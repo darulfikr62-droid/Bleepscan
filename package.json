@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck -w bleepscan-explorer && npm run typecheck -w bleepscan-web",
-    "test": "npm run test -w bleepscan-explorer",
+    "test": "npm run test -w bleepscan-explorer && npm run test -w bleepscan-web",
     "sim": "npm run sim -w bleepscan-explorer",
     "indexer": "npm run indexer -w bleepscan-explorer",
     "sepolia-indexer": "npm run sepolia-indexer -w bleepscan-explorer",
