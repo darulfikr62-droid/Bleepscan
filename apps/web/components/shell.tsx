@@ -36,40 +36,38 @@ export function Header() {
   return (
     <header className="header">
       <div className="header-inner">
-        <Link href="/" className="brand">
-          <span>
-            <span className="b1">BLEEP</span>SCAN
-          </span>
-          <span className="tag">Explore · Verify · Connect</span>
-        </Link>
-        <nav className="nav">
+        <div className="header-top">
+          <Link href="/" className="brand" aria-label="BLEEPScan home">
+            <img className="brand-mark" src="/bleep-logo.png" alt="" width={25} height={44} />
+            <span className="brand-name">BLEEP<span>SCAN</span><small>BLOCKCHAIN EXPLORER</small></span>
+          </Link>
+          <form className="search" onSubmit={onSearch} role="search">
+            <span className="search-icon" aria-hidden="true">⌕</span>
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search by address, transaction, block or intent"
+              aria-label="Search the explorer"
+            />
+            <button type="submit">Search <span aria-hidden="true">↗</span></button>
+          </form>
+        </div>
+        <nav className="nav" aria-label="Main navigation">
           {NAV.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               className={
                 item.href === '/'
-                  ? pathname === '/'
-                    ? 'active'
-                    : ''
-                  : pathname.startsWith(item.href)
-                    ? 'active'
-                    : ''
+                  ? pathname === '/' ? 'active' : ''
+                  : pathname.startsWith(item.href) ? 'active' : ''
               }
+              aria-current={(item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)) ? 'page' : undefined}
             >
               {item.label}
             </Link>
           ))}
         </nav>
-        <form className="search" onSubmit={onSearch} role="search">
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search hash, height, address, intent id…"
-            aria-label="Search the explorer"
-          />
-          <button type="submit">Search</button>
-        </form>
       </div>
     </header>
   );
@@ -78,7 +76,7 @@ export function Header() {
 export function Footer() {
   return (
     <footer className="footer">
-      <div className="brand-line">BLEEPSCAN — Explore. Verify. Connect.</div>
+      <div className="footer-brand"><img src="/bleep-logo.png" alt="" width={18} height={32} /><span className="brand-line">BLEEPSCAN — Explore. Verify. Connect.</span></div>
       <div>
         An independent transparency and observability layer for the BLEEP ecosystem · read-only · never touches
         validator keys or consensus
