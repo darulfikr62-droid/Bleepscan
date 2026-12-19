@@ -150,12 +150,25 @@ export function short(hash: string | null | undefined, size = 14): string {
   return `${hash.slice(0, size)}…${hash.slice(-size)}`;
 }
 
-/** microBLEEP (1e8) → BLEEP display string. */
+/** Format integer microBLEEP without converting large values to floating point. */
 export function toBleep(micro: string | number | null | undefined): string {
-  if (micro === null || micro === undefined || micro === '') return '0';
-  const v = Number(micro) / 1e8;
-  if (!Number.isFinite(v)) return String(micro);
-  return v.toLocaleString(undefined, { maximumFractionDigits: 8, minimumFractionDigits: 0 });
+  if (micro === null || micro === undefined || micro === '') return '—';
+  const raw = String(micro);
+  if (!/^-?\d+$/.test(raw)) return raw;
+  const amount = BigInt(raw);
+  const negative = amount < 0n;
+  const absolute = negative ? -amount : amount;
+  const whole = (absolute / 100000000n).toLocaleString();
+  const fraction = (absolute % 100000000n).toString().padStart(8, '0').replace(/0+$/, '');
+  const decimal = new Intl.NumberFormat().formatToParts(1.1).find((part) => part.type === 'decimal')?.value ?? '.';
+  return `${negative ? '-' : ''}${whole}${fraction ? decimal + fraction : ''}`;
+}
+
+export function fmtCooldown(secs: number): string {
+  if (secs <= 0) return 'none';
+  if (secs % 86400 === 0) return `${secs / 86400} d`;
+  if (secs >= 3600) return `${Math.round((secs / 3600) * 10) / 10} h`;
+  return `${Math.round(secs / 60)} min`;
 }
 
 export function timeAgo(unixSeconds: number | null | undefined): string {
